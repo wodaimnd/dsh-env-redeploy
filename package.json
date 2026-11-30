@@ -1,0 +1,35 @@
+{
+  "name": "dsh-env-redeploy",
+  "version": "1.0.0",
+  "description": "换电脑重建 DSH (DeepSeek Harness) NEXT 插件环境：profile bundle 清单、逐条安装命令、cordis.patch.yml 宿主路径、MCP 运行时、验收与排错。",
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "migration",
+    "backup",
+    "pnpm",
+    "powershell",
+    "skill"
+  ],
+  "homepage": "https://github.com/wodaimnd/dsh-env-redeploy#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/wodaimnd/dsh-env-redeploy.git"
+  },
+  "bugs": {
+    "url": "https://github.com/wodaimnd/dsh-env-redeploy/issues"
+  },
+  "author": "wodaimnd",
+  "license": "MIT",
+  "files": [
+    "SKILL.md",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE",
+    "scripts/",
+    "templates/"
+  ],
+  "engines": {
+    "node": ">=22"
+  }
+}

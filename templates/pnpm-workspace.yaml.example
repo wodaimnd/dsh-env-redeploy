@@ -1,0 +1,20 @@
+﻿packages:
+  - .
+
+nodeLinker: hoisted
+autoInstallPeers: false
+
+# 放宽插件安装限制（与迁移前 next profile 一致）
+minimumReleaseAge: 0
+minimumReleaseAgeStrict: false
+dangerouslyAllowAllBuilds: true
+
+allowBuilds:
+  dsh-purge: true
+  Xsdsh-purge-next: true
+
+# 固定 store 位置：从不同工作目录调用 pnpm 时会探测到别的 store，
+# 与 node_modules/.modules.yaml 里记录的路径不符就报 ERR_PNPM_UNEXPECTED_STORE。
+storeDir: %USERPROFILE%/AppData/Local/pnpm/store
+# 注意：storeDir 是**基础路径**，pnpm 会自己追加版本子目录（v11）。
+# 写成 .../store/v11 会让它追加成 .../store/v11/v11 —— 这正是 ERR_PNPM_UNEXPECTED_STORE 的来源。

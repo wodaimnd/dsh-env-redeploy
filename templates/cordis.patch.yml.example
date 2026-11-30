@@ -1,0 +1,425 @@
+- id: ui-settings-account
+  name: "@deepseek-ai/dsh-client-ui-settings-account"
+  config:
+    version: 1
+    step: done
+    purpose: null
+    process: standard
+    completion: skipped
+    usage: compact
+    developerTools: false
+- id: ui-chat
+  name: "@deepseek-ai/dsh-client-ui-chat"
+  config:
+    transcriptView: standard
+    performanceUsage: detailed
+    linkOpening: new-tab
+- id: ui-settings
+  name: "@deepseek-ai/dsh-client-ui-settings"
+  config:
+    enabled: false
+- id: computer-use-cua-driver-native
+  disabled: false
+- id: agent-default-model
+  name: "@deepseek-ai/dsh-agent-default-model"
+  config:
+    provider: wb-proxy
+    model: deepseek-v4.1-flash
+    reasoningEffort: max
+
+# ── 微信开发者工具 MCP（官方 wechatide mcp，49 个工具）──────────────
+# 为什么走这一行而不是装第三方插件：@deepseek-ai/dsh-mcp-client 是 dsh 内置的
+# MCP 客户端桥，loader 能直接解析。它连接 MCP server 并把工具注册成
+# mcp__<serverName>__<tool>。
+#
+# 为什么 command 是 cmd + 包装器：wechatide.cmd 的路径含空格
+# （"%DSH_INSTALL_DIR%\..."），直接塞进 cmd /c "..." 会被 cmd 的引号特例剥掉
+# （实测报「不是内部或外部命令」）。包装器按行解析，没有这个坑。
+- insert:
+    - id: wechatide-mcp
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: wechatide
+        transport: stdio
+        command: cmd
+        args:
+          - /d
+          - /c
+          - "%AIPGRM_ROOT%\\plugn\\.dsh\\bin\\wechatide-mcp.cmd"
+        failOnStartupError: false
+- id: session-log-deepseek
+  name: "@deepseek-ai/dsh-session-log-deepseek"
+  config:
+    enabled: true
+- id: ui-conversation
+  name: "@deepseek-ai/dsh-client-ui-conversation"
+  config:
+    busyEnter: steer
+
+# ── AMD Radeon 网关（pi-ai 手工声明路由）──────────────────────────
+# 为什么走 llm-pi-ai：这是唯一一个 profile 能完整描述「一个供应商」的 namespace，
+# 端点是 OpenAI Chat Completions 兼容中转站，不属任何已安装 pi-ai 目录，所以必须
+# 手工声明 api / baseURL / models 三项。密钥不落在这里：apiKeyEnv 指向
+# .credentials.yaml 的 refs.AMD_RADEON_API_KEY，按请求解析，配置文件里从不出现明文。
+#
+# 改完无需重启：llm-pi-ai 的 profile 与凭据都是按请求解析的，下一个请求就生效。
+- id: llm-pi-ai
+  name: "@deepseek-ai/dsh-llm-pi-ai"
+  config:
+    providers:
+      nvidia:
+        apiKeyEnv: NVIDIA_API_KEY
+        models:
+          - id: deepseek-ai/deepseek-v4.1-flash
+            name: DeepSeek V4.1 Flash
+            contextWindow: 1000000
+            maxTokens: 384000
+            input:
+              - text
+              - image
+          - id: nvidia/nemotron-3-ultra-550b-a55b
+            name: Nemotron 3 Ultra 550B A55B
+            contextWindow: 1000000
+            maxTokens: 65536
+            input:
+              - text
+          - id: nvidia/nemotron-3.5-super-vl-120b-a12b
+            name: Nemotron 3.5 Super VL 120B A12B
+            contextWindow: 1048576
+            maxTokens: 8192
+            input:
+              - text
+              - image
+          - id: z-ai/glm-5.3-flash
+            name: GLM-5.3-Flash
+            contextWindow: 1000000
+            maxTokens: 131072
+            input:
+              - text
+              - image
+      radeon-cloud:
+        apiKeyEnv: RADEON_CLOUD_API_KEY
+        api: openai-completions
+        baseURL: https://developer.amd.com.cn/radeon/api/v1
+        displayName: Radeon Cloud
+        reasoning: medium
+        defaultMaxTokens: 32768
+        streamIdleTimeoutMs: 600000
+        retryPolicy:
+          mode: normal
+          maxRetries: 5
+          backoff:
+            initialDelayMs: 1000
+            maxDelayMs: 120000
+            jitterRatio: 0.2
+        compat:
+          supportsDeveloperRole: false
+          supportsReasoningEffort: true
+          supportsThinkingTokenBudget: false
+          maxTokensField: max_tokens
+          thinkingFormat: openai
+        models:
+          - id: DeepSeek-V4.1-Flash
+            name: DeepSeek-V4.1-Flash
+            contextWindow: 1048576
+            input:
+              - text
+              - image
+            reasoningEfforts:
+              off: none
+              minimal: minimal
+              low: low
+              medium: medium
+              high: high
+              xhigh: xhigh
+              max: max
+          - id: GLM-5.3-Flash
+            name: GLM-5.3-Flash
+            contextWindow: 262144
+            input:
+              - text
+            reasoningEfforts:
+              low: low
+              medium: medium
+              high: high
+      moonmath:
+        apiKeyEnv: MOONMATH_API_KEY
+        api: openai-completions
+        baseURL: https://zro.moonmath.ai/v1
+        models:
+          - id: zro/deepseek-v4.1-flash
+            name: zro/deepseek-v4.1-flash
+            contextWindow: 1048576
+            maxTokens: 64000
+            input:
+              - text
+              - image
+            reasoningEfforts:
+              off: null
+              low: low
+              medium: medium
+              high: high
+          - id: zro/glm-5.3-flash
+            name: zro/glm-5.3-flash
+            contextWindow: 1048576
+            maxTokens: 64000
+            input:
+              - text
+              - image
+            reasoningEfforts:
+              off: null
+              low: low
+              medium: medium
+              high: high
+          - id: glm-5.3-flash
+            name: glm-5.3-flash
+            contextWindow: 1048576
+            maxTokens: 64000
+            input:
+              - text
+              - image
+            reasoningEfforts:
+              off: null
+              low: low
+              medium: medium
+              high: high
+          - id: deepseek-v4.1-flash
+            name: deepseek-v4.1-flash
+            contextWindow: 1048576
+            maxTokens: 64000
+            input:
+              - text
+              - image
+            reasoningEfforts:
+              off: null
+              low: low
+              medium: medium
+              high: high
+      opencode:
+        apiKeyEnv: OPENCODE_API_KEY
+        models:
+          - id: deepseek-v4.1-flash-free
+            name: DeepSeek V4.1 Flash Free
+            contextWindow: 200000
+            maxTokens: 32000
+            input:
+              - text
+              - image
+      qiniu:
+        apiKeyEnv: QINIU_API_KEY
+        api: openai-completions
+        baseURL: https://api.qnaigc.com/v1
+        models:
+          - id: z-ai/glm-5.3-flash
+            name: z-ai/glm-5.3-flash
+            contextWindow: 1000000
+            maxTokens: 128000
+            input:
+              - text
+              - image
+            reasoningEfforts:
+              off: null
+              low: low
+              medium: medium
+              high: high
+              max: max
+          - id: deepseek/deepseek-v4.1-flash-1017
+            name: deepseek/deepseek-v4.1-flash-1017
+            contextWindow: 1000000
+            maxTokens: 384000
+            input:
+              - text
+              - image
+            reasoningEfforts:
+              off: null
+              low: low
+              medium: medium
+              high: high
+              max: max
+          - id: qiniu/conatus-free
+            name: qiniu/conatus-free
+            contextWindow: 1000000
+            maxTokens: 128000
+            input:
+              - text
+              - image
+            reasoningEfforts:
+              off: null
+              low: low
+              medium: medium
+              high: high
+              max: max
+      zai-coding-cn:
+        models:
+          - id: glm-5.3-flash
+            name: GLM-5.3-Flash
+            contextWindow: 1000000
+            maxTokens: 131072
+            input:
+              - text
+              - image
+        apiKeyEnv: ZAI_CODING_CN_API_KEY
+      zai:
+        models:
+          - id: glm-5.3-flash
+            name: GLM-5.3-Flash
+            contextWindow: 1000000
+            maxTokens: 131072
+            input:
+              - text
+              - image
+          - id: glm-5.3-highspeed
+            name: GLM-5.3 Highspeed
+            contextWindow: 1000000
+            maxTokens: 131072
+            input:
+              - text
+              - image
+        apiKeyEnv: ZAI_API_KEY
+      opencode-go:
+        models:
+          - id: claude-haiku-5-5
+            name: Claude Haiku 5.5
+            contextWindow: 1000000
+            maxTokens: 128000
+            input:
+              - text
+              - image
+          - id: gemini-4-argon-contributor
+            name: Gemini 4 Argon Contributor
+            contextWindow: 1048576
+            maxTokens: 65536
+            input:
+              - text
+              - image
+          - id: deepseek-v4.1-flash
+            name: DeepSeek V4.1 Flash
+            contextWindow: 1000000
+            maxTokens: 384000
+            input:
+              - text
+              - image
+          - id: gpt-6-luna
+            name: GPT-6 Luna
+            contextWindow: 1050000
+            maxTokens: 128000
+            input:
+              - text
+              - image
+          - id: grok-4.7
+            name: Grok 4.7
+            contextWindow: 500000
+            maxTokens: 500000
+            input:
+              - text
+              - image
+        apiKeyEnv: OPENCODE_GO_API_KEY
+      wb-proxy:
+        displayName: WB Proxy
+        apiKeyEnv: WB_PROXY_API_KEY
+        api: openai-completions
+        baseURL: http://127.0.0.1:8788/v1
+        compat:
+          thinkingFormat: openai
+          supportsReasoningEffort: true
+        retryPolicy:
+          mode: normal
+          maxRetries: 8
+          backoff:
+            initialDelayMs: 2000
+            maxDelayMs: 30000
+            jitterRatio: 0.1
+        models:
+          - id: deepseek-v4.1-flash
+            contextWindow: 1000000
+            maxTokens: 128000
+            reasoningEfforts:
+              low: low
+              high: high
+              max: max
+            input:
+              - text
+              - image
+# ── 临时禁用（DSH 2.0.22 / dsh 0.2.2-rc.1 升级后）────────────────────────
+# openviking：profile 里旧版 @deepseek-ai/dsh-attachment(rc.6) 与
+#   dsh-mcp-client(rc.8) 版本不匹配，import isImageAdmissionError 失败。
+# tidy-display：从 Desktop link 加载，解析不到宿主 asar 里的 @deepseek-ai/schemastery。
+# 修好依赖后删掉这两段即可恢复。
+- id: openviking-memory-runtime
+  disabled: true
+- id: tidy-display
+  disabled: true
+- id: wewrite
+  disabled: true
+- id: llm-deepseek
+  name: "@deepseek-ai/dsh-llm-deepseek-api-key"
+  config:
+    retryPolicy:
+      mode: normal
+      retryableCodes:
+        - EMPTY_RESPONSE
+        - RATE_LIMIT
+        - SERVER
+        - TIMEOUT
+        - TRANSPORT
+        - MALFORMED_RESPONSE
+    models: []
+- id: ui-theme
+  name: "@deepseek-ai/dsh-client-ui-theme"
+  config:
+    preference: dark
+
+# ── REA（Reverse Engineer Anything）MCP ──────────────────────────
+# 为什么是 MCP 桥而不是改造成 cordis 插件：REA 本身就是一个 MCP server
+# （npm 包 rea-agents，bin: scripts/rea.mjs，子命令 mcp），@deepseek-ai/dsh-mcp-client
+# 是 dsh 内置的 MCP 客户端桥，loader 能直接解析。它把工具注册成
+# mcp__rea__<tool>。改造成双半插件属于重复造轮子，且会丢掉它自带 263 个工具。
+#
+# 为什么必须开 hot-cold：6.10.1 实测 full 目录一次广告 263 个工具 / 352,149 字节
+# （约 88K token；6.10 起 MCP 拒绝 full schema profile、只能 compact，所以比 6.9
+# 的 4,655,042 字节小了 13 倍，但仍是很重的固定开销）；hot-cold + compact schema
+# 只广告 5 个工具 / 10,165 字节，其余靠 discover_tools 按需加载（调用后 server 发
+# notifications/tools/list_changed，dsh-mcp-client 的 onChanged 会重新
+# tools/list 并整体替换注册表——已核对 lib 源码 tools.ts:126-188）。
+#
+# 为什么 toolCallTimeoutMs 拉到 15 分钟：默认 60000ms 对 binary_analysis、
+# capture_*_scenario 这类真分析太短，会在分析中途被掐断。
+#
+# 为什么 command 用绝对路径而不是裸 node：DSH 启动时的 PATH 未必含 node 所在目录
+# （实测 node 在 "%TOOLS_DIR%\node\"，路径本身带空格）。Node 的 spawn 不经过
+# shell，command/args 里的空格是安全的。
+#
+# 为什么走 plugin-mcp-launcher.mjs 而不是直接 rea.mjs：launcher 会校验 package.json
+# 版本与 pin 一致、dist/mcp/main.js 存在，失败时往 stderr 写一句人话并 exit 1，比裸
+# 启动好排查。第二个参数必须精确等于已安装版本，否则它直接拒绝启动。
+- insert:
+    - id: rea-mcp
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: rea
+        transport: stdio
+        command: "%NODE_EXE%"
+        args:
+          - "G:\\AI
+            PGRM\\plugn\\.dsh\\rea\\node_modules\\rea-agents\\scripts\\plugin-m\
+            cp-launcher.mjs"
+          - "6.10.1"
+        env:
+          REA_MCP_TOOL_CATALOG_PROFILE: hot-cold
+          REA_MCP_INPUT_SCHEMA_PROFILE: compact
+          REA_MCP_OUTPUT_SCHEMA_PROFILE: compact
+          GHIDRA_INSTALL_DIR: "%AIPGRM_ROOT%\\plugn\\_rea_runtime\\ghidra\\ghidra_12.2_PUBLIC"
+          JAVA_HOME: "%AIPGRM_ROOT%\\plugn\\_rea_runtime\\jdk\\jdk-25.0.5.1+2"
+          TMP: "%AIPGRM_ROOT%\\plugn\\_rea_runtime\\tmp"
+          TEMP: "%AIPGRM_ROOT%\\plugn\\_rea_runtime\\tmp"
+          REA_JADX_MCP_JAR: "G:\\AI
+            PGRM\\plugn\\_rea_runtime\\jadx\\jadx-headless-mcp-0.7.1-all.jar"
+          REA_IDA_MCP_CONFIG: "%AIPGRM_ROOT%\\plugn\\_rea_runtime\\ida\\ida-mcp.headless.json"
+        startupTimeoutMs: 120000
+        toolCallTimeoutMs: 900000
+        failOnStartupError: false
+- id: agent-preset-registry
+  name: "@deepseek-ai/dsh-agent-preset-registry"
+  config:
+    default: standard
+    selectedDefault: preset_workshop
