@@ -1,151 +1,271 @@
 ---
 name: dsh-env-redeploy
-description: 换电脑重建 DSH NEXT 桌面版的插件环境：profile bundles 清单（npm 包 / 本地 link 目录 / 宿主内置）、逐条安装命令、cordis.patch.yml 宿主路径、MCP 运行时、技能与预设迁移、验收与排错。用户说「换电脑怎么部署」「重装 DSH」「迁移插件」「新机复现环境」「插件清单导出」「插件下载列表」时使用。
+description: "换电脑重建这台 DSH NEXT 的插件环境：40 条 bundles（26 条由 dependencies 提供 = 16 个 npm 包 + 19 个 link 包，13 条宿主 app.asar 内置 + 1 个 junction）、逐条安装命令、cordis.patch.yml 宿主路径、MCP 运行时（rea/wechatide）、技能与预设迁移、验收与排错。用户说「换电脑怎么部署」「重装 DSH」「迁移插件」「新机复现环境」「插件清单导出」「插件下载列表」时使用。"
 ---
 
-# DSH NEXT 插件环境迁移
+# DSH NEXT 换机重建（profile: next）
 
-换机器时把 profile 层完整重建。核心是**先测绘再动手**：`dsh.profile.bundles` 里的条目分三种来源，混在一起看必然漏装或误判缺件。
+这台机器的 DSH 状态几乎全在 profile 目录里，不在宿主程序里。正确顺序：**装同版本宿主 → 落 profile 配置 → 落本地 link 插件源 → pnpm install → 补凭据与 MCP 运行时 → 重启验收**。跳步的典型症状是「装上了但不出现」「装载行被覆盖」「link 断裂导致整批 install 失败」。
 
-约定：`<DSH_HOME>` = Windows 下的 `%USERPROFILE%\.dsh`；`<PROFILE>` = `~/.dsh/desktop-next.json` 的 `active` 字段（`desktop` / `next`）；`<AIPGRM_ROOT>` = 你放本地插件源码的根目录。
+自带两样东西：`snapshots/`（5 个可直接复用的配置文件）+ `scripts/deploy.ps1`（check / install / verify 三档，本机实测跑通）。
 
-## 0 事实基线（样例机器，2026-11 实测）
+## 0. 事实基线（2026-12-03 由 `dsh-migrate -Mode export` 实测，非推测）
 
-| 项 | 值 |
-|---|---|
-| 宿主 | DSH NEXT 桌面版，官方 bundle `0.2.2-rc.5` |
-| 安装根 | `%DSH_INSTALL_DIR%`（注意：这个环境变量的值可能是 `...\resources\app.asar`，脚本会裁到安装根） |
-| profile | `<DSH_HOME>\profiles\<PROFILE>` |
-| Node / pnpm | Node 26.x、全局 pnpm 12.x、宿主自带 pnpm 11.28.5（在 `resources\app.asar.unpacked\node_modules\pnpm`） |
-| registry | `https://registry.npmjs.org/`（私有源要在新机 `.npmrc` 补 authToken） |
-| bundles | 41 条 = 28 条本 profile 提供 + 13 条宿主内置 |
-| dependencies | 33 条 = 16 个 npm 包 + 17 个 `link:` 本地目录 |
-| 额外链接 | 1 个 Junction（`@local/*` 下，不在 `dependencies` 里） |
-| profile 外 | 16 个技能、4 个 agent 预设、1 个技能外部根、2 个 MCP 运行时、`.credentials.yaml` |
+| 项 | 值 | 证据 |
+|---|---|---|
+| 宿主 | DSH NEXT 桌面版，官方 bundle `0.2.2-rc.5` | `plugin_manager list_bundles` 里 `@deepseek-ai/dsh-base` 的 version |
+| 安装目录 | `%DSH_INSTALL_DIR%\AI\DSH\DSH N\DSH NEXT` | `$env:DSH_INSTALL_DIR`（注意它的值可能是 `...\resources\app.asar`，脚本会自动裁到安装根） |
+| 更新源 | github `anywhere-labs/deepseek-harness-desktop` | `resources/app-update.yml` |
+| profile | `next` → `%USERPROFILE%\.dsh\profiles\next` | `~/.dsh/desktop-next.json` = `{"version":1,"active":"next"}` |
+| 宿主自带 pnpm | `11.28.5` | `resources/app.asar.unpacked/node_modules/pnpm/package.json` |
+| 本机 pnpm / node | pnpm `12.16.1` / node `v26.13.0`（`%TOOLS_DIR%\node\node.exe`，路径含空格） | `pnpm -v`、`node -v` |
+| registry | `https://registry.npmjs.org/`，lockfile 无第三方 tarball 域名 | 用户级 `.npmrc` + `pnpm-lock.yaml` |
+| 规模 | `dsh.profile.bundles` **40 条** = 26 条依赖 + 13 条宿主内置 + 1 个 junction；`dependencies` **35 条** = 16 npm + 19 link | `manifest.json` 计数（`-Mode export`） |
+| DSH_HOME 总量 | **4,521 MB**，其中可丢弃约 82%（attachments 1440 / purge-core 1073 / our-free-model 448 / sessions 379 / runtimes 260 / logs 107） | 目录实测 |
+| 真正必须搬的 | **176.8 KB**：5 个配置快照 + 4 个根散文件 + manifest | `-Mode export` 产出 |
 
-**为什么 41 ≠ 33**：差的 13 条是宿主打包在 `app.asar` 里的内置 bundle，`node_modules` 下没有对应目录，**不是缺件**。
 
-## 1 迁移清单
+> ⚠️ **早期版本的本文写「16 npm + 17 link = 33」，已过时。** 之后新增了 `@local/rea-vault`、
+> `@local/disk-detective`。以 `-Mode export` 产出的 `manifest.json` 为准，不要照抄本文表格。
 
-### A. npm 包（16 个）
+自带三样东西：
 
-靠 `<PROFILE>\package.json` + `pnpm-lock.yaml` 还原，不需要记版本。典型：画布、成本计费、会话归档、知识库、市场、记忆、压缩、目录等。
+- `snapshots/` —— 5 个可直接复用的配置文件
+- `scripts/deploy.ps1` —— 老的 check / install / verify 三档
+- `scripts/dsh-migrate.ps1` —— **新的 export / verify / import**，产出清单而不是打包，见 §3
 
-命令：
+## 1. 迁移清单
 
+### A. npm 包（16 个，pin 死版本）
+
+| 包 | 版本 | 作用 | bundle 状态 |
+|---|---|---|---|
+| `dsh-drawai` | 0.4.10 | 右侧栏 .drawio 画布 + diagram_apply/read | 开 |
+| `billion-context` | 0.1.217 | 上下文压缩（本会话正在用） | 开 |
+| `dsh-cost-meter` | 1.9.97 | 会话费用统计 | 开 |
+| `dsh-plugin` | 2.4.4 | 社区插件市场 | 开 |
+| `dshbase-catalog` | ^0.3.62 | dshbase 目录查询 | 开 |
+| `humanizer-ru` | 3.32.2 | 俄文去 AI 味 skill | 开 |
+| `@vectorize-io/hindsight-coding-agents` | 0.9.0 | Hindsight 记忆 | 开 |
+| `@tt-a1i/archify-dsh` | 1.2.0 | archify 架构图 skill | 开 |
+| `@linxin666/dsh-session-archive` | 0.4.21 | 会话归档管理 | 开 |
+| `@wxg-prc-cpg/dsh-weknora` | 0.1.0 | WeKnora 知识库检索 | 开 |
+| `dsh-compaction-fit` | ^0.1.0 | 压缩适配网关上限 | 开 |
+| `dsh-wewrite` | 0.5.6 | 公众号写作流水线 | **行禁用** |
+| `@openviking/dsh-memory-plugin` | 0.5.44 | OpenViking 记忆 | **行禁用** |
+| `dsh-get-it-for-free` | 3.6.9 | 免费账号渠道 | **关** |
+| `dsh-handoff-session` | 0.9.3 | 会话交接 | **关** |
+| `@linxin666/dsh-client-ui-market` | 0.4.21 | 皮肤/宠物市场 | **关** |
+
+devDependency：`zod@4.4.3`。
+
+### B. 本地 link 包（19 个依赖 + 1 个 junction = 20 个目录）
+
+由 `-Mode export` 逐个探测 `.git` 与 `remote get-url origin` 得出：**9 个能 clone，10 个没有版本控制**。
+没版本控制的那 10 个换机最容易漏 —— 脚本会标 `needsManualCopy: true`，verify 时明确报出来。
+
+| 包名 | 源目录 | 重新获取 |
+|---|---|---|
+| `@local/dsh-offload` | `DSH\plugins\dsh-offload` | clone（**关**） |
+| `@local/dsh-plugin-forge-preset` | `.dsh\plugin-forge-preset` | clone `github.com/wodaimnd/dsh-plugin-forge-preset` |
+| `@local/dsh-plugin-guard` | `DSH\plugins\plugin-guard` | clone `github.com/wodaimnd/dsh-plugin-guard` |
+| `@local/market-lens` | `DSH\plugins\market-lens` | clone `codeberg.org/InfiniteOFone/market-lens` |
+| `@local/market-verdict` | `DSH\plugins\market-verdict` | clone（**关**） |
+| `@local/winpilot` | `DSH\winpilot\dsh-plugin` | clone `github.com/wodaimnd/winpilot` |
+| `@local/wxmp` | `DSH\wxmp\dsh-plugin` | clone `github.com/wodaimnd/wxmp` |
+| `Xsdsh-purge-next` | `DSH\plugins\Xsdsh-purge-next` | clone（会改 app.asar，见 §5） |
+| `multi-platform-releaser` | `DSH\plugins\dsh-github-publisher` | clone（目录名≠包名） |
+| `@local/disk-detective` | `DSH\plugins\disk-detective` | **整目录拷**（新增，本文件早期版本没有） |
+| `@local/giff-patch` | `DSH\plugins\giff-patch` | **整目录拷**（**关**） |
+| `@local/rea-vault` | `DSH\plugins\rea-vault` | **整目录拷**（新增，本文件早期版本没有） |
+| `@michengai/dsh-skills-manager` | `DSH\plugins\dsh-skills-manager` | **整目录拷** |
+| `dsh-cookie-guard` | `DSH\plugins\dsh-cookie-guard` | **整目录拷** |
+| `dsh-our-free-model` | `DSH\plugins\dsh-our-free-model` | **整目录拷** |
+| `dsh-preset-workshop` | `DSH\plugins\dsh-preset-workshop` | **整目录拷** |
+| `dsh-tidy-display` | `DSH\plugins\dsh-tidy-display` | **整目录拷**（**行禁用**） |
+| `eac-design-world` | `Other Tools\eac-design-world` | **整目录拷** |
+| `huashu-design` | `%USERPROFILE%\Desktop\AI\plugn\huashu-design-master` | **整目录拷**（原本在桌面） |
+| `@local/ggbh-mod-forge` | `games\CK3\ggbh-mod-forge` | 整目录拷；**不在 dependencies**，是 junction |
+
+> 源目录前缀 `%AIPGRM_ROOT%\` 已省略。换到别的盘必须传 `-AipgrmRoot`，否则 link 全断。
+
+
+### C. 宿主内置的 13 条（不装，随宿主版本走）
+
+`dsh-base`、`dsh-web-app`、`experimental-plugin-market-bundle`、`experimental-forge-bundle`、`experimental-session-search`、`experimental-cot-translation-bundle`、`experimental-session-titles-bundle`、`dsh-personalized-recommendations`、`experimental-liveshare`、`experimental-auto-review`、`experimental-ralph-bundle`、`dsh-deepseek-chat-import`、`dsh-community-market`。
+
+这 13 条打包在 `resources/app.asar` 里 —— 实测安装目录的 `app.asar.unpacked\node_modules` 下**没有**它们的目录，所以 `Test-Path` 查不到是正常的，别当缺失去 npm 装。判据：在 `dsh.profile.bundles` 里、但不在 `dependencies` 里。
+
+### D. profile 之外要一起搬的资产
+
+| 资产 | 位置 | 迁移方式 |
+|---|---|---|
+| 独立技能 **18** 个 | `%USERPROFILE%\.dsh\skills\`（dsh-env-redeploy / dsh-model-route-repair / endfield-ui / guigubahuang-mod-order / guizang-ppt-skill / gzh-download-knowledge / human-writing / leader / md2wechat / md2wechat-skill / pptx / rea-install / self-improving-agent / wechat-article-extractor / wechat-article-fetcher / wechat-article-publisher / wechat-article-writer / wxlite） | 整目录拷（含本 skill 自身） |
+| 技能外部根 | `%AIPGRM_ROOT%\skills\ppt-master` + `~/.dsh/skills-manager/roots.json`（`ccswitch` 根） | 拷目录；roots.json 改盘符 |
+| Agent 预设 **5** 个 | `~/.dsh/.agent-presets\{mod-forge,plugin-audit,plugin-forge,redteam,reverse}` | 整目录拷（含 `agent.cordis.yml`、`preset.yml`、`anchor-gate.mjs`） |
+| 系统注入 | `~/.dsh/prompt-inject.md`（25,273 bytes，OPERATOR ANCHOR 来源） | 拷 |
+| 凭据 | `~/.dsh/.credentials.yaml`（11,501 bytes） | **整文件拷，别把值抄进任何文档** |
+| 会话库（可选） | `~/.dsh/sessions`、`~/.dsh/storages`、`~/.dsh/session-archive` | 按需拷 |
+| REA 运行时 | `%AIPGRM_ROOT%\plugn\.dsh\rea`、`%AIPGRM_ROOT%\plugn\_rea_runtime\{ghidra,jdk,jadx,ida,tmp}` | 有 `rea-install` skill，照它重装 |
+| wechatide MCP 包装器 | `%AIPGRM_ROOT%\plugn\.dsh\bin\wechatide-mcp.cmd`（内含 token，只拷文件不外传） | 拷 |
+| 默认模型网关 | `127.0.0.1:8788` ← `%AIPGRM_ROOT%\Other Tools\work buddy\python\pythonw.exe` | 外部程序，单独装；不起则 `wb-proxy` 不可用 |
+
+## 2. 换机步骤
+
+**Step 0 — 宿主**
+装同版本 DSH NEXT（github `anywhere-labs/deepseek-harness-desktop`，2.0.22-next / dsh 0.2.2-rc.5）。先启动一次让它生成 `%USERPROFILE%\.dsh`，再退出（profile 目录此时被创建，后续覆盖才不会被初始化流程冲掉）。
+
+**Step 1 — 建 profile**
 ```powershell
-cd <DSH_HOME>\profiles\<PROFILE>
-node "<DSH_INSTALL_DIR>\resources\app.asar.unpacked\node_modules\pnpm\bin\pnpm.cjs" install
+$profileDir = "$env:DSH_HOME\profiles\next"     # 实际是 C:\Users\<你>\.dsh\profiles\next
+New-Item -ItemType Directory -Force $profileDir | Out-Null
 ```
 
-用宿主自带的 pnpm，避免全局 pnpm 大版本与 lockfile 不兼容。
+**Step 2 — 落配置快照**（`snapshots/` 就是这台机器的真身，共 5 个）
+```powershell
+$s = "<skill>\snapshots"; $d = "$env:USERPROFILE\.dsh\profiles\next"
+'package.json','pnpm-lock.yaml','pnpm-workspace.yaml','.npmrc','cordis.patch.yml' |
+  ForEach-Object { Copy-Item "$s\$_" $d -Force }
+```
+`cordis.yml` 保持 `[]`（patch 体系，别往里写行）。
 
-### B. 本地目录 `link:`（17 个）+ 1 个 junction
+**Step 3 — 落本地插件源**
+按 §1.B 把 20 个目录放到原路径。盘符布局不同时，`package.json` 的 17 条 `link:` 要一起改（`dsh-migrate -Mode import -AipgrmRoot` 会自动改）。
 
-`link:` 的值是绝对路径，**盘符一变全断**。按能否 `git clone` 分两组：
+**Step 4 — 装包**
+```powershell
+cd "$env:USERPROFILE\.dsh\profiles\next"
+node "<宿主>\resources\app.asar.unpacked\node_modules\pnpm\bin\pnpm.cjs" install   # 用宿主自带 pnpm
+# 或 pnpm install（12.x 也能装，store 位置要对）
+```
+`pnpm-workspace.yaml` 已钉死 `storeDir`；换用户名后必须改这一行，否则 `ERR_PNPM_UNEXPECTED_STORE`。
 
-- 有 remote：`git clone <url> <目标目录>`，然后不必改 `package.json`（脚本会按包名重写 `link:` 值）。
-- 无 remote：整目录拷（含 `node_modules` 也不要紧，`pnpm install` 会重算）。
+**Step 5 — 改绝对路径**（换机器必查）
+1. `package.json` 里 17 条 `link:` 的盘符/用户名。
+2. `cordis.patch.yml` 里 8 处宿主路径：wechatide 包装器、rea 的 node、rea launcher、`GHIDRA_INSTALL_DIR`、`JAVA_HOME`、`TMP`/`TEMP`、`REA_JADX_MCP_JAR`、`REA_IDA_MCP_CONFIG`。
+3. `~/.dsh/skills-manager/roots.json` 的技能根。
 
-`package.json` 里看不到的那个：`node_modules\@local\<name>` 是手工 Junction，`install` 时用 `New-Item -ItemType Junction` 补。
+`scripts\deploy.ps1 -Mode verify` 会把它们逐个 `Test-Path`，缺哪条报哪条全路径。
 
-### C. 宿主内置 bundle（13 条）
+**Step 6 — junction**
+```powershell
+$t = "$env:USERPROFILE\.dsh\profiles\next\node_modules\@local"
+New-Item -ItemType Directory -Force $t | Out-Null
+New-Item -ItemType Junction -Path "$t\ggbh-mod-forge" -Target "%AIPGRM_ROOT%\games\CK3\ggbh-mod-forge"
+```
 
-不装、不拷、不改。装完 `-Mode verify` 会显示「asar 内置，跳过」。
+**Step 7 — 凭据**
+把 `.credentials.yaml` 拷回 `$env:DSH_HOME\`。`cordis.patch.yml` 里只出现变量名（`DEEPSEEK_API_KEY`、`NVIDIA_API_KEY`、`RADEON_CLOUD_API_KEY`、`MOONMATH_API_KEY`、`OPENCODE_API_KEY`、`OPENCODE_GO_API_KEY`、`QINIU_API_KEY`、`ZAI_API_KEY`、`ZAI_CODING_CN_API_KEY`、`WB_PROXY_API_KEY`、各 `*_ACCOUNT_*`），值只在这个文件里，脚本不碰它。
 
-### D. profile 外资产
+**Step 8 — 重启验收**：见 §4。
 
-| 资产 | 位置 | 做法 |
-|---|---|---|
-| 技能 | `<DSH_HOME>\skills\` | 整目录拷 |
-| 技能外部根 | `skills-manager\roots.json` 里的根 | 拷目录 + 改 `roots.json` 的盘符 |
-| agent 预设 | `<DSH_HOME>\.agent-presets\` | 整目录拷 |
-| MCP 运行时 | 见 §2 Step6 | 有专门的安装技能就照它重装 |
-| 凭据 | `<DSH_HOME>\.credentials.yaml` | **整文件拷，不进 git，不贴给模型** |
-| 提示词注入 | `<DSH_HOME>\prompt-inject.md` | 拷（可选） |
+## 3. 一键脚本（两套）
 
-## 2 换机九步
+### 3.1 `dsh-migrate.ps1` —— 清单式（推荐，2026-12-03 新增）
 
-0. **装宿主**：同版本号的 DSH NEXT，首次启动生成 `<DSH_HOME>`。选对 profile（`desktop-next.json`）。
-1. **确认盘符**：`Test-Path` 每个 `link:` 目标。这一步决定后面所有命令的 `-AipgrmRoot`。
-2. **拉源码**：§1-B 的 clone / 拷贝，全部落到 `<AIPGRM_ROOT>` 下。
-3. **落配置**：`deploy.ps1 -Mode install`（或在面板里装一次插件，让它自己生成 profile 目录再覆盖）。
-4. **装依赖**：宿主自带 pnpm `install`。首次几百个包，慢是正常的。
-5. **改宿主路径**：`cordis.patch.yml` 里 8 处以上绝对路径（node 可执行文件、MCP launcher、运行时目录、env 变量）。**先 `-Mode check` 列出全部，再逐条改**；脚本只查不改，改错会把 MCP 写坏。
-6. **MCP 运行时**：`rea` 需要在目标机装 Ghidra / JDK / JADX / IDA 并指到 `GHIDRA_INSTALL_DIR` / `JAVA_HOME` / `REA_JADX_MCP_JAR` / `REA_IDA_MCP_CONFIG`；launcher 的**第二个参数是版本 pin**，漏了会报参数错。`wechatide` 的 `.cmd` 包装器路径含空格，`command` 必须走 `cmd /d /c "包装器"`，不能直接把路径塞给 `cmd /c`。
-7. **凭据**：`<DSH_HOME>\.credentials.yaml` 整文件拷。
-8. **重启并验收**：`-Mode verify` + 宿主里 `guard_audit`（查装载行 `name` 能否被 loader 解析）。
-9. **刷新快照**：把新的 4 个配置文件覆盖回 `snapshots/`，提交。下次迁移直接可用。
-
-## 3 脚本三档
-
-`scripts/deploy.ps1`，PowerShell 5.1 / 7 均可。
+核心思路：**导出清单而不是打包**。本机 DSH_HOME 4.5 GB，但真正必须搬的只有 176.8 KB。
 
 ```powershell
-# 只读体检
-powershell -NoProfile -ExecutionPolicy Bypass -File deploy.ps1 -Mode check -AipgrmRoot <AIPGRM_ROOT>
+$M = "<skill>\scripts\dsh-migrate.ps1"
 
-# 落配置 + 改盘 + 装依赖
-powershell -NoProfile -ExecutionPolicy Bypass -File deploy.ps1 -Mode install -AipgrmRoot <AIPGRM_ROOT> -StoreDir <STORE>
+# 旧机：导出清单 + 配置快照到 176 KB 的目录
+& $M -Mode export                       # 默认落 %USERPROFILE%\dsh-migrate\<时间戳>
+& $M -Mode export -OutDir D:\backup\dsh # 或指定
+
+# 新机：按清单落盘（换了盘必须传 -AipgrmRoot）
+& $M -Mode import -From D:\backup\dsh -AipgrmRoot "E:\AI PGRM"
+
+# 复核
+& $M -Mode verify -From D:\backup\dsh    # 有问题 exit=2
+```
+
+参数：`-DshHome`、`-ProfileName`、`-AipgrmRoot`（换盘必传）、`-SkipInstall`（只落文件不装包）。
+
+它做了什么（都实测过）：
+
+| 步骤 | 行为 |
+|---|---|
+| export | 拷 5 个配置快照 + 4 个根散文件；逐个探测 link 包的 `.git` 与 remote；抓 `cordis.patch.yml` 全部绝对路径 |
+| verify | 逐条 `Test-Path`，缺哪报哪全路径；npm 包比对版本；技能 / 预设按名字核对 |
+| import | 落快照（已有文件先打 `.bak-migrate-<时间戳>`）；按 `-AipgrmRoot` 重写 `link:` 与 YAML 路径；可选 `pnpm install` |
+
+**清单里不存的东西**：`.credentials.yaml` 只记存在与大小，**不读内容、不拷贝**（它含真实令牌）。
+
+> 实测：本机 export → verify 全绿（npm 16 / link 19 / 绝对路径 10 条全存在 / 技能 18 / 预设 5）。
+> 模拟换盘 G:→E:，`link:` 17 条与 cordis 8 处全部改写干净，残留 0。
+
+### 3.2 `deploy.ps1` —— 老的证据式（保留兼容）
+
+```powershell
+# 只体检，不写盘
+powershell -NoProfile -ExecutionPolicy Bypass -File "<skill>\scripts\deploy.ps1" -Mode check
+
+# 落快照 + 改 storeDir/link 盘符 + 补 junction + pnpm install
+powershell -NoProfile -ExecutionPolicy Bypass -File "<skill>\scripts\deploy.ps1" -Mode install -AipgrmRoot "%AIPGRM_ROOT%"
 
 # 装完自检
-powershell -NoProfile -ExecutionPolicy Bypass -File deploy.ps1 -Mode verify
+powershell -NoProfile -ExecutionPolicy Bypass -File "<skill>\scripts\deploy.ps1" -Mode verify
 ```
 
-| 参数 | 说明 |
-|---|---|
-| `-DshHome` | 默认 `$env:DSH_HOME`，没有则 `%USERPROFILE%\.dsh` |
-| `-ProfileName` | 默认 `next` |
-| `-AipgrmRoot` | `link:` 依赖的根目录；留空读 `$env:AIPGRM_ROOT` |
-| `-StoreDir` | pnpm store **基础路径**；留空用 `%LOCALAPPDATA%\pnpm\store` |
-| `-DshInstallDir` | 宿主安装根；留空读 `$env:DSH_INSTALL_DIR` 并自动裁到根 |
-| `-HuashuDir` | 某个 `link:` 项的源目录；留空则该行只报告不修 |
-| `-SkipInstall` | 只落配置，不跑 `pnpm install`（拿别人的机器验证脚本时用） |
+参数：`-DshHome`、`-ProfileName`、`-AipgrmRoot`、`-StoreDir`、`-DshInstallDir`、`-HuashuDir`、`-SkipInstall`。
 
-脚本不做的事：不碰 `.credentials.yaml`、不改 `app.asar`、不改 `cordis.patch.yml` 的相对路径之外的语义。
+行为要点：
+- `install` 先给现有文件打 `.bak-<时间戳>`，再覆盖；`storeDir` 是**替换**那一行而不是追加。
+- 脚本用 `[IO.File]::ReadAllText(..., UTF8)` 读写，避免 PS 5.1 默认 ANSI 把中文注释读成乱码。
+- 脚本文件本身存成 **UTF-8 with BOM**；否则 PS 5.1 按 ANSI 解析中文会直接 ParserError。
+- 不调用 `plugin_manager`，也不碰 `.credentials.yaml`。
 
-## 4 验收六条
+> 两者关系：`deploy.ps1` 假设你已经把 18/20 个目录手工放好；`dsh-migrate.ps1` 把
+> "哪些要手搬、哪些能 clone" 写进清单，并能在新机上反过来核对。新机建议用 migrate。
 
-1. `-Mode verify` 结论：依赖全部可解析、bundle 缺失 0。
-2. `cordis.patch.yml` 里每条绝对路径 `Test-Path` 为真。
-3. 宿主启动无 MCP 报错；`rea` / 其他 MCP 工具能列出来。
-4. `guard_audit` 无「装载行 name 解析不了」。
-5. 插件列表与清单数量一致（内置 13 条不要求出现目录）。
-6. 技能数、预设数与旧机一致。
 
-## 5 排错表
+## 4. 验收（每条都要真实跑）
 
-| 报错 / 现象 | 原因 | 处理 |
+1. `plugin_manager list_bundles` → 28 条 profile bundle `installed:true`（+ 13 条内置），`source` 与 §1 对得上；标「关」的 6 条 `enabled:false`。
+2. `plugin_manager list_plugins` → 看有没有 `fiberPhase:active`；`failed` = 依赖没解析。
+3. `guard_audit` → 查装载行 name 能否被 loader 解析（「装了但不出现」专用）。
+4. 抽测工具：`diagram_read`（drawai）、`multi_platform_releaser action=state`、`wxmp operation=doctor`、`shotcraft_search` / `motion_setup status`（eac）。
+5. MCP：`mcp__rea__binary_session` 返回 provider 列表；`wechatide` 能 `view`。起不来看 §5。
+6. 技能：`skill` 能加载 `rea-install`、`winpilot`、`multi-platform-releaser`。
+
+## 5. 排错表（本机真实踩过）
+
+| 症状 | 根因 | 处置 |
 |---|---|---|
-| `ERR_PNPM_UNEXPECTED_STORE` | `storeDir` 写了 `.../store/v11` | 改成基础路径 `.../store` |
-| `running scripts is disabled on this system` | 执行策略 | `-ExecutionPolicy Bypass` |
-| `Unexpected token` / 中文乱码 | 脚本无 BOM，PS 5.1 按 ANSI 读 | 存成 UTF-8 **with BOM**；读写用 `[IO.File]::ReadAllText(...,UTF8)` |
-| `storeDir` 行被并进注释 | `Get-Content`/`Set-Content` 编码不一致 + 追加而非替换 | 用正则替换单行 `^\s*storeDir:.*$` |
-| `pnpm install` 成功但插件没出现 | `link:` 目标不存在也算「装成功」 | `-Mode check` 看缺哪些目录 |
-| 插件装了，设置页/面板没有 | 装载行 `name` 解析不了，宿主**不报错** | `guard_audit` 查，别靠猜 |
-| 插件升级时报 peer 冲突 | 宿主版本与新插件要求的 DSH 版本不一致 | 看 `engines.dsh`；跨版本别硬上 |
-| MCP 工具全不可用 | `cordis.patch.yml` 的 node / launcher 指向旧盘 | 改路径后重启 |
-| MCP 报参数错误 | launcher 少了版本 pin 参数 | 补第二个参数 |
-| 插件与插件撞同名 tool | 两个插件都往同一工具名注册 | 只留一个；`guard_audit` 能列出重复 |
-| 宿主启动即崩 | 安装体 `app.asar` 被插件 patch 过 | 重装原版宿主再装插件 |
+| `running scripts is disabled on this system` | 默认 ExecutionPolicy | 加 `-ExecutionPolicy Bypass`（本例实测必需） |
+| 脚本报一堆 `Unexpected token` / 中文乱码 | 脚本被当成 ANSI 读（无 BOM 的 UTF-8） | 存成 UTF-8 **with BOM**；`$p='...'; [IO.File]::WriteAllText($p,(Get-Content $p -Raw -Encoding utf8),(New-Object Text.UTF8Encoding($true)))` |
+| `ERR_PNPM_UNEXPECTED_STORE` | `storeDir` 与 `node_modules/.modules.yaml` 记录不符；写 `store/v11` 会被追加成 `v11/v11` | 只写基础路径 `...\pnpm\store`，或删 `node_modules` 重装 |
+| 整批 install 报 ENOENT / link 断 | 某个 `link:` 源目录不在盘上 | 先 `-Mode check` 找缺哪个，再补目录 |
+| bundle 在 `list_bundles` 里查不到目录 | 该 bundle 打包在 `app.asar` 内（13 条内置） | 不是故障，`-Mode verify` 已按 `dependencies` 归属区分 |
+| 插件「装了但不出现」 | bundle 的 `cordis.patch.yml` 装载行 name 解析不了 | `guard_audit` → `guard_heal -dryRun` → 再 `guard_apply` |
+| openviking 行 `import isImageAdmissionError` 失败 | profile 内 `dsh-attachment` 与 `dsh-mcp-client` 版本不匹配（rc.6 vs rc.8） | 该行已 `disabled: true`（`cordis.patch.yml:348`）；保持禁用，升级宿主后再试 |
+| tidy-display 解析不到 `@deepseek-ai/schemastery` | 从 Desktop link 加载，找不到宿主 asar 内的 peer | 已禁用（`cordis.patch.yml:350`）；要用就改成随 profile 装 |
+| 默认模型报 provider 不存在 | `wb-proxy` 指向 `http://127.0.0.1:8788/v1`，是 work buddy 本地网关，不是 DSH 插件 | 先起那个 pythonw 网关；或换 provider |
+| REA MCP 起不来 | launcher 版本参数 `6.10.1` 与实装 `rea-agents` 不符；或 `JAVA_HOME`/`GHIDRA_INSTALL_DIR` 不对 | 按 `rea-install` 核版本；launcher 第二个参数须精确等于已装版本 |
+| wechatide MCP 报「不是内部或外部命令」 | `.cmd` 路径含空格，`cmd /c "..."` 被引号特例剥掉 | 保留 `wechatide-mcp.cmd` 包装器（内部 `call` 全路径） |
+| 升宿主后 purge 失效 / app.asar 校验失败 | `Xsdsh-purge-next` 会改 `app.asar`，升级会覆盖 | 按 `xsdsh-purge-next-maintenance` skill 重放；`resources/app.asar.xsdshpurge-bak` 是回滚副本 |
 
-## 6 不能自动的部分
+## 6. 不能全自动的部分
 
-- `.credentials.yaml`：整文件拷贝。读它时**只取键名**，不要整文件读进上下文。
-- `cordis.patch.yml` 的宿主路径：逐条人工替换。数量多、格式是 YAML 折行字符串（反斜杠要双写），脚本的正则只用来**列举**。
-- 本地模型网关：某些 provider 指向本机端口的代理程序，那是独立进程，不在本包范围。
-- IDA / Ghidra 之类的 GUI 工具：许可与安装都要人工。
+- 10 个无 git 的本地插件目录（§1.B 标「整目录拷」）：必须手工搬，脚本只校验存在性。
+- `.credentials.yaml` 与 `wechatide-mcp.cmd` 内含真实令牌：只搬文件，别写进任何 skill/笔记。
+- `Xsdsh-purge-next` 对 `app.asar` 的改写属宿主级补丁，升级宿主后要重放且要能回滚。
+- 默认模型的 8788 网关是外部程序，DSH 侧只声明 `baseURL`。
 
-## 7 反向刷新快照
+## 7. 反向操作（备份这台机器，装完新插件就跑）
 
-迁移完成后，把新机 `<PROFILE>` 下的 `package.json`、`pnpm-lock.yaml`、`pnpm-workspace.yaml`、`.npmrc`、`cordis.patch.yml` 覆盖回 `snapshots/`，提交。下次迁移零推导。
-
-校验快照是否与 live profile 一致：
+**推荐**：直接导出完整清单 —— 它同时记录机器事实（link 的 git 状态、绝对路径行号、
+技能与预设清单），这些正是手抄表格最容易写错的地方。
 
 ```powershell
-foreach ($f in 'package.json','pnpm-lock.yaml','pnpm-workspace.yaml','.npmrc','cordis.patch.yml') {
-  $a = (Get-FileHash "<DSH_HOME>\profiles\<PROFILE>\$f" -Algorithm SHA256).Hash
-  $b = (Get-FileHash ".\snapshots\$f" -Algorithm SHA256).Hash
-  "{0,-24} {1}" -f $f, ($(if ($a -eq $b) { 'OK' } else { 'DIFF' }))
-}
+& "$env:USERPROFILE\.dsh\skills\dsh-env-redeploy\scripts\dsh-migrate.ps1" -Mode export
 ```
+
+只想刷新 skill 自带的 5 个配置快照时：
+
+```powershell
+$s = "$env:USERPROFILE\.dsh\skills\dsh-env-redeploy\snapshots"
+'package.json','pnpm-lock.yaml','pnpm-workspace.yaml','.npmrc','cordis.patch.yml' |
+  ForEach-Object { Copy-Item "$env:USERPROFILE\.dsh\profiles\next\$_" $s -Force }
+```
+

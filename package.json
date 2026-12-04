@@ -1,7 +1,7 @@
 {
   "name": "dsh-env-redeploy",
-  "version": "1.0.0",
-  "description": "换电脑重建 DSH (DeepSeek Harness) NEXT 插件环境：profile bundle 清单、逐条安装命令、cordis.patch.yml 宿主路径、MCP 运行时、验收与排错。",
+  "version": "2.0.0",
+  "description": "换电脑重建 DSH (DeepSeek Harness) NEXT 插件环境：清单式 export/verify/import、bundle 清单、cordis.patch.yml 宿主路径、验收与排错。",
   "keywords": [
     "dsh",
     "deepseek-harness",
@@ -27,7 +27,8 @@
     "CHANGELOG.md",
     "LICENSE",
     "scripts/",
-    "templates/"
+    "templates/",
+    "*.mjs"
   ],
   "engines": {
     "node": ">=22"

@@ -23,9 +23,8 @@
 - id: agent-default-model
   name: "@deepseek-ai/dsh-agent-default-model"
   config:
-    provider: wb-proxy
-    model: deepseek-v4.1-flash
-    reasoningEffort: max
+    provider: loomy
+    model: deepseek-v4.1-flash-1017
 
 # ── 微信开发者工具 MCP（官方 wechatide mcp，49 个工具）──────────────
 # 为什么走这一行而不是装第三方插件：@deepseek-ai/dsh-mcp-client 是 dsh 内置的
@@ -195,16 +194,6 @@
               low: low
               medium: medium
               high: high
-      opencode:
-        apiKeyEnv: OPENCODE_API_KEY
-        models:
-          - id: deepseek-v4.1-flash-free
-            name: DeepSeek V4.1 Flash Free
-            contextWindow: 200000
-            maxTokens: 32000
-            input:
-              - text
-              - image
       qiniu:
         apiKeyEnv: QINIU_API_KEY
         api: openai-completions
@@ -277,6 +266,27 @@
               - image
         apiKeyEnv: ZAI_API_KEY
       opencode-go:
+        api: openai-completions
+        baseURL: https://opencode.ai/inference/go/v1
+        displayName: OpenCode Go
+        apiKeyEnv: OPENCODE_GO_API_KEY
+        headers:
+          x-opencode-session: dsh-opencode-go
+        retryPolicy:
+          mode: normal
+          maxRetries: 5
+          backoff:
+            initialDelayMs: 1000
+            maxDelayMs: 60000
+            jitterRatio: 0.2
+        compat:
+          thinkingFormat: openai
+          supportsReasoningEffort: true
+          supportsUsageInStreaming: true
+          supportsFinishReason: true
+          supportsStore: false
+          maxTokensField: max_tokens
+          supportsDeveloperRole: false
         models:
           - id: claude-haiku-5-5
             name: Claude Haiku 5.5
@@ -285,13 +295,13 @@
             input:
               - text
               - image
-          - id: gemini-4-argon-contributor
-            name: Gemini 4 Argon Contributor
-            contextWindow: 1048576
-            maxTokens: 65536
-            input:
-              - text
-              - image
+            reasoningEfforts:
+              off: null
+              low: low
+              medium: medium
+              high: high
+              xhigh: xhigh
+              max: max
           - id: deepseek-v4.1-flash
             name: DeepSeek V4.1 Flash
             contextWindow: 1000000
@@ -299,13 +309,11 @@
             input:
               - text
               - image
-          - id: gpt-6-luna
-            name: GPT-6 Luna
-            contextWindow: 1050000
-            maxTokens: 128000
-            input:
-              - text
-              - image
+            reasoningEfforts:
+              off: null
+              low: low
+              high: high
+              max: max
           - id: grok-4.7
             name: Grok 4.7
             contextWindow: 500000
@@ -313,7 +321,36 @@
             input:
               - text
               - image
-        apiKeyEnv: OPENCODE_GO_API_KEY
+            reasoningEfforts:
+              off: null
+              low: low
+              medium: medium
+              high: high
+              xhigh: xhigh
+          - id: gemini-4-argon
+            name: Gemini 4 Argon Contributor
+            contextWindow: 1048576
+            maxTokens: 65536
+            input:
+              - text
+              - image
+            reasoningEfforts:
+              off: null
+              low: low
+              medium: medium
+              high: high
+          - id: qwen4-max
+            name: Qwen4 Max
+            contextWindow: 1000000
+            maxTokens: 262144
+            input:
+              - text
+              - image
+            reasoningEfforts:
+              off: null
+              low: low
+              high: high
+              xhigh: xhigh
       wb-proxy:
         displayName: WB Proxy
         apiKeyEnv: WB_PROXY_API_KEY
